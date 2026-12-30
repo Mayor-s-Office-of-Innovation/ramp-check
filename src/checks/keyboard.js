@@ -102,7 +102,7 @@
 
 /**
  * @typedef {object} KeyboardAuditOptions
- * @property {number} [maxSteps]            Tab budget (default: 2 × candidates + 20, min 50)
+ * @property {number} [maxSteps]            Tab budget (default: 2 × candidates + 20 plus native segments, min 50)
  * @property {boolean} [screenshotFallback] pixel-compare when computed styles do not change (default true)
  */
 
@@ -263,6 +263,12 @@ function keyboardRuntime({ props }) {
     }
     return null;
   }
+  // A trailing zero in rgb(0, 0, 0) is blue, not alpha. Only treat a
+  // zero alpha channel as transparent, including modern slash notation.
+  /** @param {string} color */
+  function transparent(color) {
+    return /^transparent$|^rgba\([^)]*,\s*0\)$|\/\s*0%?\s*\)$/i.test(color);
+  }
   /**
    * Does the element paint anything at its box? A transparent stretched-link
    * overlay (whole-card click target) wins the hit-test without rendering —
@@ -276,7 +282,7 @@ function keyboardRuntime({ props }) {
     if (cs.visibility === "hidden" || cs.display === "none") return false;
     if ((el.textContent ?? "").trim() !== "" || (el instanceof HTMLInputElement && el.type !== "hidden") || (el instanceof HTMLTextAreaElement) || (el instanceof HTMLSelectElement)) return true;
     const bg = cs.backgroundColor;
-    if (bg && !/rgba\(\s*,\s*,\s*,\s*0\)|^transparent$/i.test(bg) && !/ 0\)$/.test(bg)) return true;
+    if (bg && !transparent(bg)) return true;
     if (cs.backgroundImage !== "none") return true;
     for (const side of ["Top", "Right", "Bottom", "Left"]) {
       if (Number.parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && !/^0|none$/.test(cs.getPropertyValue(`border-${side.toLowerCase()}-style`) ?? "none")) return true;
@@ -293,7 +299,7 @@ function keyboardRuntime({ props }) {
       if (ps.content === "none" || ps.content === "" || ps.display === "none") continue;
       if (ps.opacity !== "1") return true;
       const pbg = ps.backgroundColor;
-      if (pbg && !/rgba\(\s*,\s*,\s*,\s*0\)|^transparent$/i.test(pbg) && !/ 0\)$/.test(pbg)) return true;
+      if (pbg && !transparent(pbg)) return true;
       if (ps.backgroundImage !== "none") return true;
       for (const side of ["Top", "Right", "Bottom", "Left"]) {
         if (Number.parseFloat(ps.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && !/^0|none$/.test(ps.getPropertyValue(`border-${side.toLowerCase()}-style`) ?? "none")) return true;
@@ -343,9 +349,18 @@ function keyboardRuntime({ props }) {
     for (const p of props) out[p] = cs.getPropertyValue(p);
     return out;
   }
-  /** True when `other` is a strict descendant of `el` (el.contains(other) but not el itself). @param {Element} el @param {Element} other */
-  function containsExcludingSelf(el, other) {
-    return el !== other && el.contains(other);
+  // A light-DOM label assigned to a slot inside a shadow button is part of
+  // that button's rendering. Node.contains alone misses that relationship.
+  /** @param {Element} ancestor @param {Element} node */
+  function composedContains(ancestor, node) {
+    /** @type {Element | null} */
+    let current = node;
+    while (current) {
+      if (current === ancestor) return true;
+      const root = current.getRootNode();
+      current = current.assignedSlot ?? current.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return false;
   }
   /** The chain of shadow hosts from el's tree up to the document, outermost first. @param {Element} el */
   function hostChain(el) {
@@ -388,6 +403,7 @@ function keyboardRuntime({ props }) {
     resting = [];
     /** @type {Candidate[]} */
     const candidates = [];
+    let extraTabs = 0;
     for (const el of all) {
       const tabindexAttr = el.getAttribute("tabindex");
       const tabindex = tabindexAttr === null ? null : Number.parseInt(tabindexAttr, 10);
@@ -402,6 +418,9 @@ function keyboardRuntime({ props }) {
       if (excluded(el)) continue;
       const composite = closestComposed(el, COMPOSITE);
       const radio = el instanceof HTMLInputElement && el.type === "radio" && el.name ? `${pathFor(el.form ?? document.body)}|${el.name}` : null;
+      // A segmented input occupies one inventory slot, but the browser
+      // visits each field before Tab can reach the next control.
+      if (el instanceof HTMLInputElement) extraTabs += (SEGMENTED_INPUTS[el.type] ?? 1) - 1;
       elements.push(el);
       resting.push(snapshot(el));
       const hosts = hostChain(el);
@@ -418,7 +437,7 @@ function keyboardRuntime({ props }) {
       });
     }
     void scope;
-    return { candidates, modal: modal ? pathFor(modal) : null };
+    return { candidates, extraTabs, modal: modal ? pathFor(modal) : null };
   }
 
   /** @returns {FocusStep} */
@@ -507,7 +526,7 @@ function keyboardRuntime({ props }) {
         // or its ancestors: a hit on the element's own paragraph/link chain
         // (parent/ancestor contains el) is the element's rendering, not
         // content stacked on top of it.
-        if (!hit || (!containsExcludingSelf(el, hit) && !hit.contains(el))) covered++;
+        if (!hit || (!composedContains(el, hit) && !composedContains(hit, el))) covered++;
       }
       obscured = covered === 0 ? "none" : covered === points.length ? "full" : "partial";
     }
@@ -622,14 +641,19 @@ function keyboardRuntime({ props }) {
      * or null if the element is gone (document replaced).
      * @param {number} index
      * @param {number} settleMs  time to wait after focus, timer-scheduled
+     * @param {boolean} useHost  the visible focus cue belongs to a shadow widget
      * @returns {Promise<FocusStep["obscured"] | null>}
      */
-    async recheck(index, settleMs) {
-      const el = /** @type {any} */ (elements[index]);
-      if (!el || !el.isConnected) return null;
-      el.focus();
+    async recheck(index, settleMs, useHost) {
+      const focused = /** @type {HTMLElement} */ (elements[index]);
+      if (!focused?.isConnected) return null;
+      focused.focus();
       await new Promise((r) => setTimeout(r, settleMs));
-      if (!el.isConnected) return null;
+      if (!focused.isConnected) return null;
+      // An invisible focus proxy can sit under its own widget's visible
+      // value. Test the nearest host against the layers outside the widget.
+      const tree = focused.getRootNode();
+      const el = useHost && tree instanceof ShadowRoot ? tree.host : focused;
       const r = el.getBoundingClientRect();
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
@@ -656,7 +680,7 @@ function keyboardRuntime({ props }) {
           break;
         }
         const hit = painted ?? hits[0];
-        if (!hit || (!containsExcludingSelf(el, hit) && !hit.contains(el))) covered++;
+        if (!hit || (!composedContains(el, hit) && !composedContains(hit, el))) covered++;
       }
       return covered === 0 ? "none" : covered === points.length ? "full" : "partial";
     },
@@ -799,10 +823,10 @@ function keyboardRuntime({ props }) {
 export async function keyboardAudit(page, opts = {}) {
   await page.evaluate(keyboardRuntime, { props: FOCUS_PROPS });
   const saved = await page.evaluate(() => /** @type {any} */ (window).__rampCheckKeyboard.saveState());
-  const { candidates, modal } = /** @type {{ candidates: Candidate[], modal: string | null }} */ (
+  const { candidates, modal, extraTabs } = /** @type {{ candidates: Candidate[], modal: string | null, extraTabs: number }} */ (
     await page.evaluate(() => /** @type {any} */ (window).__rampCheckKeyboard.inventory())
   );
-  const maxSteps = opts.maxSteps ?? Math.max(50, candidates.length * 2 + 20);
+  const maxSteps = opts.maxSteps ?? Math.max(50, candidates.length * 2 + 20 + extraTabs);
   const useScreenshots = opts.screenshotFallback !== false;
 
   /** @type {FocusStep[]} */
@@ -1301,15 +1325,16 @@ export async function keyboardAudit(page, opts = {}) {
   const selfHidden = (s) => !!s.hidden && !s.hostRect && !s.screenshotChanged;
   const obscuredSteps = sequence.filter((s) => !s.isFrame && !selfHidden(s) && (s.obscured === "full" || s.obscured === "partial"));
   for (const s of obscuredSteps) {
+    const useHost = !!s.hidden && !!s.hostRect && (s.screenshotChanged || s.hostStyleDiff);
     const persisted = /** @type {FocusStep["obscured"] | null} */ (
       await page.evaluate(
-        ([i, ms]) => /** @type {any} */ (window).__rampCheckKeyboard.recheck(i, ms),
-        [s.index, 300],
+        ({ index, useHost }) => /** @type {any} */ (window).__rampCheckKeyboard.recheck(index, 300, useHost),
+        { index: s.index, useHost },
       )
     );
     if (persisted !== null) {
       s.obscuredRecheck = persisted === "none" ? "none" : persisted;
-      if (persisted === "none") s.obscured = "none";
+      if (persisted === "none" || (useHost && persisted !== "unknown")) s.obscured = persisted;
     }
   }
 

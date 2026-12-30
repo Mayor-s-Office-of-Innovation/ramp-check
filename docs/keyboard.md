@@ -103,7 +103,9 @@ outside looks exactly like a trap. A date is four stops, so the generic
 two-repeat threshold fired on every date input. Each type now has a repeat
 budget one above its measured stops (date and time 5, month and week 4,
 datetime-local 8, the extra one for a seconds field); a repeat beyond that
-is still a trap. Measured in Chromium, Playwright 1.63, 2026-10-24.
+is still a trap. The default traversal budget also includes the extra
+fields across all segmented inputs. An explicit `maxSteps` still caps the
+whole traversal. Measured in Chromium, Playwright 1.63, 2026-10-24.
 
 **State-holder inputs.** A `tabindex="-1"` checkbox or radio can still be a
 working part of the form: the newsletter-card idiom hides the real checkbox

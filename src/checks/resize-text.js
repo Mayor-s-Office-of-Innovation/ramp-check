@@ -94,24 +94,40 @@ export async function textResize(page, opts = {}) {
       const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim());
       if (!own) continue;
       if (px(getComputedStyle(el).fontSize) <= 0) continue;
-      if (!el.getClientRects().length) continue;
+      // Closed disclosures can retain stale boxes while Chromium skips layout.
+      if (!el.getClientRects().length || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) continue;
       textEls.push(el);
     }
     const before = textEls.map((el) => px(getComputedStyle(el).fontSize));
     const style = document.createElement("style");
     style.setAttribute("data-ramp-check", "text-resize");
     style.textContent = "html, :root { font-size: 200% !important; }";
-    document.head.append(style);
-    void document.body.offsetHeight;
+    // A rem-sized label with transition: all still reports its starting
+    // size on the first frame. Finish only font-size transitions created
+    // by this probe (including the transition back to the original size).
+    const existing = new Set(document.getAnimations());
+    function settleFonts() {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition && animation.transitionProperty === "font-size" && !existing.has(animation)) {
+          animation.finish();
+        }
+      }
+    }
     /** @type {{ el: Element, before: number, after: number }[]} */
     const locked = [];
-    for (let i = 0; i < textEls.length; i++) {
-      const after = px(getComputedStyle(textEls[i]).fontSize);
-      // Unchanged (or shrunk) after the default doubled: the preference
-      // does not scale this text. Epsilon for layout rounding.
-      if (after <= before[i] + 0.5) locked.push({ el: textEls[i], before: before[i], after });
+    document.head.append(style);
+    try {
+      settleFonts();
+      for (let i = 0; i < textEls.length; i++) {
+        const after = px(getComputedStyle(textEls[i]).fontSize);
+        // Unchanged (or shrunk) after the default doubled: the preference
+        // does not scale this text. Epsilon for layout rounding.
+        if (after <= before[i] + 0.5) locked.push({ el: textEls[i], before: before[i], after });
+      }
+    } finally {
+      style.remove();
+      settleFonts();
     }
-    style.remove();
     // Blame outermost causes: drop any locked element inside another.
     const outer = locked.filter(({ el }) => !locked.some(({ el: other }) => other !== el && other.contains(el)));
     const capped = outer.slice(0, 10);

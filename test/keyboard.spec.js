@@ -308,3 +308,62 @@ test.describe("keyboard audit", () => {
     expect(["end", "cycle"]).toContain(result.terminated);
   });
 });
+
+test("Tab can leave a date in an open shadow root", async ({ page }) => {
+  await page.setContent('<div id="custom"></div><button id="next">Next</button>');
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "date";
+    document.querySelector("#custom")?.attachShadow({ mode: "open" }).append(input);
+  });
+  const result = await keyboardAudit(page);
+  expect(result.sequence.map((s) => s.path)).toEqual(["div#custom >>> input", "button#next"]);
+  expect(result.terminated).toBe("end");
+});
+
+test("a native date that swallows Tab still traps", async ({ page }) => {
+  await page.setContent('<input id="date" type="date"><button>Next</button>');
+  await page.locator("input").evaluate((el) => el.addEventListener("keydown", (e) => e.preventDefault()));
+  const result = await keyboardAudit(page);
+  expect(keys(result.findings)).toContain("keyboard-trap input#date");
+});
+
+test("many segmented inputs get enough Tabs unless the caller sets a cap", async ({ page }) => {
+  await page.setContent('<input type="date">'.repeat(20) + '<button id="next">Next</button>');
+  const result = await keyboardAudit(page);
+  expect(result.sequence.at(-1)?.path).toBe("button#next");
+  expect(result.terminated).toBe("end");
+  expect((await keyboardAudit(page, { maxSteps: 50 })).terminated).toBe("budget");
+});
+
+test("a slotted button label belongs to its control, an outside overlay does not", async ({ page }) => {
+  await page.setContent('<div id="host"><span><b>Submit</b></span></div>');
+  await page.locator("#host").evaluate((el) => {
+    el.attachShadow({ mode: "open" }).innerHTML = '<button style="width:150px;height:40px"><slot></slot></button>';
+  });
+  const clean = await keyboardAudit(page);
+  expect(clean.sequence[0].obscured).toBe("none");
+  // Use a distinct overlay element so the hit test sees a sibling.
+  await page.evaluate(() => {
+    const cover = document.createElement("div");
+    cover.style.cssText = "position:fixed;inset:0;background:black;z-index:11";
+    document.body.append(cover);
+  });
+  const covered = await keyboardAudit(page);
+  expect(covered.findings.map((f) => f.rule)).toContain("focus-obscured");
+});
+
+test("a visible focus ring around a shadow proxy is checked at the host", async ({ page }) => {
+  await page.setContent('<div id="host" style="width:200px"></div>');
+  await page.locator("#host").evaluate((el) => {
+    el.attachShadow({ mode: "open" }).innerHTML = [
+      '<style>div { position:relative; padding:10px } div:focus-within { outline:3px solid blue }</style>',
+      '<div><input style="opacity:0;position:absolute;inset:0;width:100%;height:100%">',
+      '<span style="position:absolute;inset:0;background:white">Value</span></div>',
+    ].join("");
+  });
+  const result = await keyboardAudit(page);
+  expect(result.sequence[0].screenshotChanged).toBe(true);
+  expect(result.sequence[0].obscuredRecheck).toBe("none");
+  expect(result.findings.map((f) => f.rule)).not.toContain("focus-obscured");
+});

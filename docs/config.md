@@ -14,7 +14,7 @@ fixtures as `a11yConfig`.
 | `setup` | `(page) => Promise<void>` | | Runs once per matrix cell before the pages. Log in here, or install route stubs. |
 | `storageState` | string or object | | A Playwright storage state (cookies, localStorage, and IndexedDB when saved with `indexedDB: true`) every cell's context starts from. Save it once from a logged-in context with `context.storageState({ path, indexedDB: true })`; cheaper than logging in per cell when codes or devices are rationed. |
 | `matrix` | object | `{}` (one cell) | Emulation axes, see below. |
-| `consistency` | `boolean \| { nav }` | `true` | Cross-page checks. `nav` is a selector for the primary navigation. |
+| `consistency` | `boolean \| { nav }` | `true` | Cross-page checks. `nav` overrides automatic site menu detection with a selector. |
 | `out` | string | `ramp-check-report` | Directory for `ramp-check.json`, `ramp-check.md` and `screenshots/`. |
 | `timeout` | number | `30000` | Per-action timeout in ms. |
 | `headless` | boolean | `true` | Set false to watch the run. |
@@ -92,7 +92,7 @@ screenshot: {
 motion: { threshold: 5 },              // ms; motion at or below is treated as instant
 reflow: { width: 320 },                // CSS px
 keyboard: {
-  maxSteps: 500,                       // Tab budget (default 2 × controls + 20)
+  maxSteps: 500,                       // Tab budget (default 2 × controls + 20 plus native segments, minimum 50)
   screenshotFallback: true,            // pixel-compare when styles do not change
 },
 readingLevel: {

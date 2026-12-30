@@ -256,6 +256,14 @@ The runner also checks what single-page tools cannot: every page title is
 distinct (2.4.2), and the primary navigation's accessible structure is the
 same on every page within a matrix cell (3.2.3).
 
+The runner prefers a single navigation landmark named Main, Primary, Global,
+Site or Sitewide (optionally followed by Navigation or Menu). It then tries
+a single menu in the banner, then a single menu outside main content,
+articles, sidebars and footers. Ambiguous or missing menus are skipped.
+Set `consistency: { nav: "#site-links" }` to choose a menu explicitly.
+Programmatic callers can use `await primaryNavigationSnapshot(page)` for
+the same selection logic. It returns a snapshot or `null`.
+
 ## Exceptions: the allowlist
 
 Every exception is an entry with a rule, a

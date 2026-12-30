@@ -1,6 +1,6 @@
 // @ts-check
 import { test, expect } from "@playwright/test";
-import { siteConsistency } from "../src/index.js";
+import { siteConsistency, primaryNavigationSnapshot } from "../src/index.js";
 
 test.describe("site consistency", () => {
   test("duplicate titles and a navigation outlier, within a cell", () => {
@@ -36,4 +36,30 @@ test("markdown report neutralises HTML and pipes from page content", async () =>
   });
   expect(md).not.toContain("<img");
   expect(md).toContain("&lt;img src=x onerror=alert(1)&gt; \\| b");
+});
+
+test("in-page source menus are local unless explicitly selected", async ({ page }) => {
+  await page.setContent('<main><nav aria-label="Sources"><a href="#a">Local</a></nav></main>');
+  expect(await primaryNavigationSnapshot(page)).toBeNull();
+  expect(await primaryNavigationSnapshot(page, "main nav")).toContain("Local");
+});
+
+test("a named site menu takes priority and reordering is still caught", async ({ page }) => {
+  const pages = [];
+  for (const [path, links] of [["A", "First Second"], ["B", "Second First"]]) {
+    await page.setContent('<header><nav>Utility</nav></header><div role="navigation" aria-labelledby="name">' +
+      '<span id="name">Primary</span>' +
+      links.split(" ").map((l) => '<a href="/' + l + '">' + l + '</a>').join("") + '</div>');
+    const nav = await primaryNavigationSnapshot(page);
+    expect(nav).toContain("First");
+    pages.push({ path, title: path, cell: "light", nav });
+  }
+  expect(siteConsistency(pages).map((f) => f.rule)).toEqual(["inconsistent-navigation"]);
+});
+
+test("prefer the banner to secondary links and skip ambiguous menus", async ({ page }) => {
+  await page.setContent('<nav>Extra</nav><header><nav>Site</nav></header>');
+  expect(await primaryNavigationSnapshot(page)).toContain("Site");
+  await page.setContent('<nav>Extra</nav><nav>More</nav>');
+  expect(await primaryNavigationSnapshot(page)).toBeNull();
 });
