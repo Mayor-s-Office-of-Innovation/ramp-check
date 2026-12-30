@@ -35,3 +35,18 @@ test.describe("resize text", () => {
     expect((await textResize(page)).findings).toEqual([]);
   });
 });
+test("measures the final font size through transitions and restores the page", async ({ page }) => {
+  await page.setContent('<style>p { transition: all 5s } #relative { font-size: .75rem } #fixed { font-size: 12px }</style>' +
+    '<p id="relative">Relative</p><p id="fixed">Fixed</p>');
+  const result = await textResize(page);
+  expect(result.findings.map((f) => f.target)).toEqual(["p#fixed"]);
+  expect(await page.locator("#relative").evaluate((el) => getComputedStyle(el).fontSize)).toBe("12px");
+  expect(await page.locator("style[data-ramp-check]").count()).toBe(0);
+});
+
+test("skip stale boxes in a closed disclosure and check the open state", async ({ page }) => {
+  await page.setContent('<details open><summary>More</summary><p id="fixed" style="font-size:12px">Fixed</p></details>');
+  expect((await textResize(page)).findings.map((f) => f.target)).toEqual(["p#fixed"]);
+  await page.locator("summary").click();
+  expect((await textResize(page)).findings).toEqual([]);
+});

@@ -11,7 +11,7 @@ import { motionRuntime } from "../checks/motion.js";
 import { highlightFindings } from "../screenshot.js";
 import { runChecks, formatFinding } from "../run.js";
 import { cells } from "../test/matrix.js";
-import { siteConsistency, PRIMARY_NAV_SELECTOR } from "../checks/consistency.js";
+import { siteConsistency, primaryNavigationSnapshot } from "../checks/consistency.js";
 import { applyBaseline, buildBaseline, loadBaseline, writeBaseline } from "../checks/baseline.js";
 import { resolvePolicy, severityFor } from "../policy.js";
 import { applyAllowlist, entryMatches, isExpired, loadAllowlist } from "../checks/allowlist.js";
@@ -85,7 +85,7 @@ export async function runSite(config, opts = {}) {
   const states = [];
   /** @type {import("../checks/consistency.js").PageSnapshot[]} */
   const snapshots = [];
-  const navSelector = typeof config.consistency === "object" && config.consistency.nav ? config.consistency.nav : PRIMARY_NAV_SELECTOR;
+  const navSelector = typeof config.consistency === "object" ? config.consistency.nav : undefined;
   // The allowlist and baseline are applied once over the whole site below.
   const perPage = { ...config, allowlist: undefined };
 
@@ -146,12 +146,11 @@ export async function runSite(config, opts = {}) {
               }
             }
             if (config.consistency !== false) {
-              const nav = page.locator(navSelector).first();
               snapshots.push({
                 path: name,
                 cell: cellName,
                 title: state.title,
-                nav: (await nav.count()) ? await nav.ariaSnapshot() : null,
+                nav: await primaryNavigationSnapshot(page, navSelector),
               });
             }
             // Allowlisted findings are marked above (when screenshots run) or

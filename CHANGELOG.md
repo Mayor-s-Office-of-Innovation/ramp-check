@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Focus checks follow slotted labels and recheck the visible shadow host
+  when an invisible input delegates its focus indicator to the widget.
+  Opaque black and red overlays now count as painted layers.
+- Keyboard scans now allow enough Tab presses to finish forms with many
+  native date and time fields. An explicit step limit still applies.
+- The navigation comparison prefers named site menus and banner navigation
+  and skips ambiguous candidates. Page-specific links inside main content
+  no longer stand in for a shared menu. A configured selector takes priority.
+- The text resize check measures font sizes after transitions triggered by
+  the check and skips hidden content in closed disclosures.
+
 - Action: faster installs. The install step is skipped when an earlier step
   already installed `ramp-check` and `@playwright/test` (it used to run
   `npm ci` again, wiping and rebuilding node_modules). Inside Playwright's

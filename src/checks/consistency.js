@@ -67,7 +67,27 @@ export function siteConsistency(pages) {
   return findings;
 }
 
+// Exclude secondary landmarks from automatic discovery. The explicit
+// consistency.nav selector can still target any container.
+export const PRIMARY_NAV_SELECTOR = ':is(nav, [role="navigation"]):not(:is(main, [role="main"], article, aside, [role="complementary"], footer, [role="contentinfo"]) *)';
+
 /**
- * The selector the runner uses to find the primary navigation, first match wins.
+ * A comma-separated selector returns document order, not preference order.
+ * Prefer a single named site menu, then a banner menu, then a lone candidate.
+ * @param {import("@playwright/test").Page} page
+ * @param {string} [selector]
+ * @returns {Promise<string | null>}
  */
-export const PRIMARY_NAV_SELECTOR = 'nav[aria-label*="primary" i], nav[aria-label*="main" i], header nav, nav, [role="navigation"]';
+export async function primaryNavigationSnapshot(page, selector) {
+  if (selector) {
+    const nav = page.locator(selector).first();
+    return (await nav.count()) ? nav.ariaSnapshot() : null;
+  }
+  const named = page.getByRole("navigation", { name: /^(?:primary|main|global|sitewide|site)(?: (?:navigation|menu))?$/i });
+  const candidates = page.locator(PRIMARY_NAV_SELECTOR).and(page.getByRole("navigation"));
+  const banner = candidates.and(page.getByRole("banner").getByRole("navigation"));
+  for (const group of [named, banner, candidates]) {
+    if ((await group.count()) === 1) return group.ariaSnapshot();
+  }
+  return null;
+}
